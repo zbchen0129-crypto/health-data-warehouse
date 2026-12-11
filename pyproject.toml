@@ -3,7 +3,7 @@ name = "health-data-warehouse"
 version = "0.1.0"
 description = "Synthetic health data ingestion and warehouse"
 requires-python = ">=3.12,<3.13"
-dependencies = ["duckdb==1.4.4"]
+dependencies = ["boto3==1.43.13", "duckdb==1.4.4"]
 
 [dependency-groups]
 dev = ["ruff==0.15.6"]

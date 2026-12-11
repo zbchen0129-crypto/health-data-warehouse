@@ -2,7 +2,7 @@
 
 个人项目。用三家虚构提供方的患者、就诊和检验记录验证摄取、去重、分区和质量对账。所有记录由生成器创建。
 
-P0 提供可运行的本地流程及通过静态校验的 Terraform 骨架。AWS 端到端、Athena 性能、Cost Explorer 费用和云端重跑幂等性仍待验证。
+P0 的本地流程已通过实测。P1 已实现批量和流式摄取，Terraform 静态校验和使用 AWS 替身的摄取测试通过。AWS 端到端、Athena 性能、Cost Explorer 费用和云端重跑幂等性仍待验证。
 
 ## 架构
 
@@ -71,17 +71,48 @@ ORDER BY provider, resource_type;
 
 ## P0 验收实测
 
-| 项目 | 冒烟运行 |
-| --- | ---: |
-| 实际原始文件大小 | 8,999,472 B |
-| 原始记录 | 10,000 |
-| 去重记录 | 100 |
-| Curated 记录 | 9,900 |
-| 重复主键 | 0 |
-| 关键字段空值率 | 0% |
-| Parquet 文件总大小 | 554,035 B |
+| 项目 | 冒烟运行 | 规模运行 |
+| --- | ---: | ---: |
+| 实际原始文件大小 | 8,999,472 B | 5,444,859,528 B |
+| 原始记录 | 10,000 | 6,000,000 |
+| 去重记录 | 100 | 60,000 |
+| Curated 记录 | 9,900 | 5,940,000 |
+| 重复主键 | 0 | 0 |
+| 关键字段空值率 | 0% | 0% |
+| Parquet 文件总大小 | 554,035 B | 170,742,331 B |
+| 生成耗时 | 0.195 s | 79.306 s |
+| 本地转换、对账和写出耗时 | 0.707 s | 136.714 s |
 
-数据由 seed 42 生成。Python 测试、Ruff 检查和 Terraform 静态校验见阶段提交。Athena p95 和 Cost Explorer 实际花费尚无数据。
+数据由 seed 42 生成。表格记录每种规模的一次本地运行。耗时为 Bash `time` 的墙钟时间。Athena p95 和 Cost Explorer 实际花费尚无数据。
+
+## P1 AWS 摄取
+
+在有 Terraform 部署权限的 AWS 沙盒中，复制 `terraform/demo.example.tfvars` 到 `terraform/demo.tfvars`，填入部署区域。通过 AWS 默认凭证链选择你的沙盒身份。
+
+```bash
+terraform -chdir=terraform init
+terraform -chdir=terraform apply -var-file=demo.tfvars
+```
+
+小样本把每家的第一个分片经 Kinesis 发送。Lambda 使用分片编号和片段编号写入 S3，其余分片直接上传 S3。生产者核对两个前缀下的对象，再写入摄取清单。
+
+```bash
+run="ingest-$(date -u +%Y%m%d%H%M%S)"
+uv run --locked python -m health_warehouse.generate "runs/$run/raw" \
+  --rows 10000 --shard-rows 1000
+uv run --locked python -m health_warehouse.ingest "runs/$run/raw" \
+  --region "$AWS_REGION" --run "$run" \
+  --bucket "$(terraform -chdir=terraform output -raw warehouse_bucket)" \
+  --stream "$(terraform -chdir=terraform output -raw raw_stream)"
+```
+
+运行前将 `AWS_REGION` 设为 `demo.tfvars` 中的区域。第一条摄取命令打印合成原始数据统计，第二条打印实际通过两个通道确认的对象数和行数，以及供下游读取的 `manifests/<run>.json` 对账信息。重试同一次摄取时使用相同文件、运行 ID 和分片参数。
+
+```bash
+terraform -chdir=terraform destroy -var-file=demo.tfvars
+```
+
+销毁会清空并删除此次 Terraform 创建的仓库桶。P1 的实测记录目前来自本地替身，实际 Kinesis 到 Lambda 的投递和 AWS 费用待跑。
 
 ## 设计取舍
 
