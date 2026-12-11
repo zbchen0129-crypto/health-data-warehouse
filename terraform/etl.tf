@@ -86,6 +86,15 @@ resource "aws_iam_role_policy" "etl" {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = [for group in aws_cloudwatch_log_group.etl : "${group.arn}:*"]
+      },
+      {
+        Effect = "Allow"
+        Action = ["glue:GetTable", "glue:UpdateTable"]
+        Resource = [
+          "${split(":database/", aws_glue_catalog_database.warehouse.arn)[0]}:catalog",
+          aws_glue_catalog_database.warehouse.arn,
+          aws_glue_catalog_table.health_records.arn,
+        ]
       }
     ]
   })
@@ -109,6 +118,8 @@ resource "aws_glue_job" "etl" {
   default_arguments = {
     "--bucket"                 = aws_s3_bucket.warehouse.id
     "--sql_prefix"             = local.etl_prefix
+    "--catalog_database"       = aws_glue_catalog_database.warehouse.name
+    "--catalog_table"          = aws_glue_catalog_table.health_records.name
     "--extra-py-files"         = "s3://${aws_s3_bucket.warehouse.id}/${aws_s3_object.etl_library.key}"
     "--TempDir"                = "s3://${aws_s3_bucket.warehouse.id}/temp/"
     "--job-bookmark-option"    = "job-bookmark-disable"

@@ -134,3 +134,23 @@ PYTHONPATH="$PWD" uv run --locked --group spark python scripts/verify-spark.py r
 ```
 
 本地混合通道实测输入 10,000 行。Spark 两次各写入 9,900 行，均去除 100 条重复记录，重复主键与关键字段空值均为 0。两次 Parquet 输出分别和 DuckDB 对比，双向逐行差集均为 0。运行详情写入 `runs/spark-demo/report.json`。
+
+## P3 查询
+
+Terraform 定义了 Glue Catalog 表和 Athena 工作组。Glue 在写出通过质量检查的快照后更新 Catalog 位置，Athena 使用同一张表查询。五条 SQL 同时通过本地 DuckDB 执行。
+
+```bash
+uv run --locked python -m health_warehouse.queries local runs/demo-XXXXXX/output/curated
+```
+
+同一份 5,940,000 行、170,742,331 B 的本地 Parquet 各执行三次。下表为客户端执行并取回结果的 DuckDB 墙钟时间，p95 按最近秩计算。
+
+| 查询 | 三次本地延迟（ms） | 本地 p95（ms） |
+| --- | --- | ---: |
+| 提供方活动统计 | 69.3 / 50.8 / 52.7 | 69.3 |
+| 检验时间趋势 | 12.7 / 9.7 / 10.1 | 12.7 |
+| HbA1c 分布 | 118.1 / 52.4 / 47.5 | 118.1 |
+| 患者检验次数 Top N | 226.5 / 155.5 / 140.8 | 226.5 |
+| 质量汇总 | 711.9 / 552.4 / 385.5 | 711.9 |
+
+Athena 和 AWS 成本依然待实测。查询代码关闭 Athena 结果复用，并分别记录客户端墙钟、Athena 执行耗时和扫描字节数。

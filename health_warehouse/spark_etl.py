@@ -129,7 +129,10 @@ def glue() -> None:
 
     from .stream import RUN_ID
 
-    args = getResolvedOptions(sys.argv, ["JOB_NAME", "bucket", "run_id", "sql_prefix"])
+    args = getResolvedOptions(
+        sys.argv,
+        ["JOB_NAME", "bucket", "run_id", "sql_prefix", "catalog_database", "catalog_table"],
+    )
     run_id = args["run_id"]
     if not RUN_ID.fullmatch(run_id):
         raise ValueError("invalid run ID")
@@ -158,8 +161,31 @@ def glue() -> None:
         Body=json.dumps(report).encode(),
         ContentType="application/json",
     )
+    publish_catalog(
+        boto3.client("glue"), args["catalog_database"], args["catalog_table"], run_id, output
+    )
     print(json.dumps(report))
     job.commit()
+
+
+def publish_catalog(client, database: str, name: str, run_id: str, location: str) -> None:
+    table = client.get_table(DatabaseName=database, Name=name)["Table"]
+    fields = (
+        "Name",
+        "Description",
+        "TableType",
+        "StorageDescriptor",
+        "PartitionKeys",
+        "Parameters",
+    )
+    updated = {key: table[key] for key in fields if key in table}
+    updated["StorageDescriptor"] = dict(updated["StorageDescriptor"], Location=location)
+    updated["Parameters"] = {
+        **updated["Parameters"],
+        "storage.location.template": location + "provider=${provider}/date=${date}/",
+        "warehouse_run": run_id,
+    }
+    client.update_table(DatabaseName=database, TableInput=updated, SkipArchive=False)
 
 
 def main() -> None:
