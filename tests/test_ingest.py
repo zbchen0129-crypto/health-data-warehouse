@@ -120,8 +120,8 @@ class IngestTests(unittest.TestCase):
     def test_conflicting_record_is_reported_as_failed(self):
         s3 = MemoryS3()
         msg = {"run": "test", "provider": "provider_c", "shard": "part-00000", "piece": 0}
-        for sequence, line in enumerate(("first", "second")):
-            msg["lines"] = [line]
+        for sequence, line in enumerate(("11", "12")):
+            msg["lines"] = [f"OBX|o|p|e|2025-01-01T00:00:00Z|718-7|{line}|g/dL|"]
             event = {
                 "Records": [
                     {
@@ -136,7 +136,7 @@ class IngestTests(unittest.TestCase):
             expected = [{"itemIdentifier": "1"}] if sequence else []
             self.assertEqual(response["batchItemFailures"], expected)
         self.assertEqual(len(s3.objects), 1)
-        self.assertEqual(next(iter(s3.objects.values()))[0], b"first\n")
+        self.assertEqual(json.loads(next(iter(s3.objects.values()))[0])["result_value"], 11.0)
 
 
 if __name__ == "__main__":

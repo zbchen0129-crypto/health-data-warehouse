@@ -94,7 +94,7 @@ terraform -chdir=terraform init
 terraform -chdir=terraform apply -var-file=demo.tfvars
 ```
 
-小样本把每家的第一个分片经 Kinesis 发送。Lambda 使用分片编号和片段编号写入 S3，其余分片直接上传 S3。生产者核对两个前缀下的对象，再写入摄取清单。
+小样本把每家的第一个分片经 Kinesis 发送。Lambda 校验每行并以分片编号和片段编号将统一 JSONL 写入 S3，其余分片直接上传 S3。生产者核对两个前缀下的对象，再写入摄取清单。
 
 ```bash
 run="ingest-$(date -u +%Y%m%d%H%M%S)"
@@ -123,3 +123,14 @@ terraform -chdir=terraform destroy -var-file=demo.tfvars
 ## 两分钟本地演示
 
 运行 `./scripts/demo-local.sh`，从清单展示三家的输入行数和预置重复记录。打开 `output/quality.json` 核对进入 Parquet 的行数、主键唯一性和关键字段空值率。最后运行上面的查询，展示跨格式统一后按提供方和资源类型统计的结果。
+
+## P2 Spark ETL
+
+Spark 和 DuckDB 共用转换与质量 SQL。Glue 的输入包括直接落盘的提供方原始文件，以及经 Lambda 校验和归一化的流式 JSONL。质量检查通过后，Glue 将分区 Parquet 写到此次执行的独立前缀，并保存对账报告。Terraform 静态校验覆盖 Glue 作业和所需资源。
+
+```bash
+uv sync --locked --group spark
+PYTHONPATH="$PWD" uv run --locked --group spark python scripts/verify-spark.py runs/spark-demo --repeat
+```
+
+本地混合通道实测输入 10,000 行。Spark 两次各写入 9,900 行，均去除 100 条重复记录，重复主键与关键字段空值均为 0。两次 Parquet 输出分别和 DuckDB 对比，双向逐行差集均为 0。运行详情写入 `runs/spark-demo/report.json`。

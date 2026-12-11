@@ -1,4 +1,4 @@
-"""Kinesis delivery handler. Persist original provider shards in S3 raw."""
+"""Kinesis delivery handler. Validate and normalize provider shards in S3 raw."""
 
 import base64
 import hashlib
@@ -9,7 +9,7 @@ import re
 
 from botocore.exceptions import ClientError
 
-from .sources import CSV_FIELDS, PROVIDERS
+from .sources import PROVIDERS, decode
 
 LOG = logging.getLogger(__name__)
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -27,7 +27,7 @@ def raw_key(run_id: str, provider: str, shard: str, piece: int) -> str:
         or not 0 <= piece < 1_000_000
     ):
         raise ValueError("invalid stream object identity")
-    return f"raw/stream/run={run_id}/{provider}/{shard}/{piece:06}.{PROVIDERS[provider]}"
+    return f"raw/stream/run={run_id}/{provider}/{shard}/{piece:06}.jsonl"
 
 
 def put_once(s3, bucket: str, key: str, body, digest: str) -> None:
@@ -49,8 +49,8 @@ def raw_bytes(provider: str, lines: list[str]) -> bytes:
         isinstance(line, str) and line and "\r" not in line and "\n" not in line for line in lines
     ):
         raise ValueError("stream records require nonempty single-line source rows")
-    header = ",".join(CSV_FIELDS) + "\n" if provider == "provider_a" else ""
-    return (header + "\n".join(lines) + "\n").encode()
+    rows = (decode(provider, line).ndjson() for line in lines)
+    return ("\n".join(rows) + "\n").encode()
 
 
 def deliver(event: dict, s3, bucket: str) -> dict:

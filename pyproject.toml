@@ -7,6 +7,9 @@ dependencies = ["boto3==1.43.13", "duckdb==1.4.4"]
 
 [dependency-groups]
 dev = ["ruff==0.15.6"]
+spark = [
+    "pyspark==3.5.4",
+]
 
 [tool.ruff]
 line-length = 100
