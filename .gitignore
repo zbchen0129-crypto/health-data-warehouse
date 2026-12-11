@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+runs/
+.env
+.env.*
+!.env.example
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.example.tfvars
+*.zip
