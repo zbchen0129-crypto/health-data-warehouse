@@ -2,7 +2,7 @@
 
 个人项目。用三家虚构提供方的患者、就诊和检验记录验证摄取、去重、分区和质量对账。所有记录由生成器创建。
 
-P0 的本地流程已通过实测。P1 已实现批量和流式摄取，Terraform 静态校验和使用 AWS 替身的摄取测试通过。AWS 端到端、Athena 性能、Cost Explorer 费用和云端重跑幂等性仍待验证。
+本地验收覆盖三种输入、双通道规范化、DuckDB 和 Spark 去重、两次重跑对账与五个查询。AWS 基础设施和演示命令已实现并通过静态校验，真实端到端、Athena 性能、云端重跑和 Cost Explorer 费用待验收。
 
 ## 架构
 
@@ -40,7 +40,7 @@ terraform -chdir=terraform fmt -check
 terraform -chdir=terraform validate
 ```
 
-运行目录在 `runs/` 下。原始清单 `raw/manifest.json` 记录每个文件的行数、实际字节和预置重复行数。结果位于 `output/curated/provider=…/date=…/`，对账位于 `output/quality.json`。用 `./scripts/demo-local.sh 6000000` 生成目标规模的本地样本。大规模运行需要为原始文件、中间文件和 Parquet 预留磁盘空间。
+运行目录在 `runs/` 下。原始清单 `raw/manifest.json` 记录每个文件的行数、实际字节和预置重复行数。结果位于 `output/curated/provider=…/date=…/`，对账位于 `output/quality.json`，五个查询及延迟位于 `query-report.json`。用 `./scripts/demo-local.sh 6000000` 运行目标规模。大规模运行需要为原始文件、中间文件和 Parquet 预留磁盘空间。
 
 可以直接查询 Parquet，将下面的 `demo-XXXXXX` 替换为脚本打印的目录。
 
@@ -181,3 +181,13 @@ uv run --locked python -m health_warehouse.cost \
 | Cost Explorer 演示花费 | 待产生且可归因的账单 |
 
 查询程序保留 Cost Explorer 的 `Estimated` 状态，账单缺失时输出空值。用 `terraform -chdir=terraform destroy -var-file=demo.tfvars` 清理演示资源。
+
+## 两分钟 AWS 演示讲稿
+
+有已验收的 AWS 运行时，先展示 `aws-report.json` 的原始大小、三家提供方和两个摄取渠道。再指给观众看同一 run ID 对应的两次 Glue 报告和逐行重跑检查。最后在 Athena 打开工作组的提供方统计和质量查询，对照提交记录里的 p95、扫描字节及 Cost Explorer 账单。当前可完整演示 README 上方的本地版本。
+
+## 面试练习
+
+1. **最难的决策**。规范化后对完整记录去重，再对复合主键执行唯一性检查。一条记录多次投递会得到同一结果，同键异值会卡在质量门槛。分享实测的两次 Spark 输出逐行对账，以及 DuckDB 如何复用了同一套转换 SQL。
+2. **一次返工**。6 百万行原始分片写占了 5.44 GB，后续同一 Cloud 环境的容器构建暴露了磁盘压力。保留了原始清单和 Parquet，用生成器复刻输入。重做本地大规模工作流时会先为 raw、临时区、curated 和容器缓存分别设定空间预算，再把中间文件的生命周期写进脚本。
+3. **规模大十倍**。先用 Spark stage 指标检验 Python 解析、全行去重 shuffle 及分区小文件的耗时，再把传输格式逐步靠近 Spark 原生读取，按提供方和日期增量重算，控制每个分区的文件数。Kinesis 扩分片由吞吐和积压触发，Athena 侧按实际扫描量验证分区策略。

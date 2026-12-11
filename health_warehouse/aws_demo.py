@@ -84,6 +84,8 @@ def main():
     text = json.dumps(report, indent=2)
     (options.run_directory / "aws-report.json").write_text(text + "\n")
     print(text)
+    if not report["athena_p95_target_met"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
