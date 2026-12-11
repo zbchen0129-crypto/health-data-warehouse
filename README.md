@@ -154,3 +154,30 @@ uv run --locked python -m health_warehouse.queries local runs/demo-XXXXXX/output
 | 质量汇总 | 711.9 / 552.4 / 385.5 | 711.9 |
 
 Athena 和 AWS 成本依然待实测。查询代码关闭 Athena 结果复用，并分别记录客户端墙钟、Athena 执行耗时和扫描字节数。
+
+## P4 质量、AWS 端到端与费用
+
+部署完成后，一条命令生成数据、跑双通道摄取、执行两次 Glue 作业并执行五组 Athena 查询。
+
+```bash
+run="warehouse-$(date -u +%Y%m%d%H%M%S)"
+uv run --locked python -m health_warehouse.aws_demo "runs/$run" \
+  --run "$run" --region "$AWS_REGION"
+```
+
+演示默认采用较小样本。运行规模验收时添加 `--rows 6000000 --shard-rows 100000`。报告记录实际原始字节和行数、两次质量检查、同输入的逐行差集检查及 Athena 耗时。Glue 跑完并通过核对后才更新 Catalog。每次输出写到独立前缀，Athena 查询指向当前通过验收的版本。
+
+在演示前启用 `Project` 成本分配标签。账单数据可用后，用覆盖演示日期的 UTC 窗口执行。结束日期不包含在窗口中。
+
+```bash
+uv run --locked python -m health_warehouse.cost \
+  --project health-data-warehouse --start YYYY-MM-DD --end YYYY-MM-DD
+```
+
+| AWS 验收项 | 当前记录 |
+| --- | --- |
+| 双通道实测与 Glue 幂等性 | 待 AWS 沙盒验收 |
+| Athena 五条查询 p95 | 待实测 |
+| Cost Explorer 演示花费 | 待产生且可归因的账单 |
+
+查询程序保留 Cost Explorer 的 `Estimated` 状态，账单缺失时输出空值。用 `terraform -chdir=terraform destroy -var-file=demo.tfvars` 清理演示资源。

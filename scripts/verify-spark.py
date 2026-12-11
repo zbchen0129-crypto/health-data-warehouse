@@ -59,7 +59,7 @@ def main():
     report = {"raw": manifest["source_rows"], "duckdb": duck, "spark": spark}
     if options.repeat:
         spark_outputs.append(base / "spark-replay")
-        report["spark_replay"] = local(source, spark_outputs[1], stream)
+        report["spark_replay"] = local(source, spark_outputs[1], stream, previous=spark_outputs[0])
     compare([duckdb_output / "curated", *spark_outputs])
     report["symmetric_row_difference"] = 0
     (base / "report.json").write_text(json.dumps(report, indent=2) + "\n")

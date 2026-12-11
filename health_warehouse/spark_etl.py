@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-import uuid
 from collections.abc import Iterator
 from dataclasses import astuple
 from pathlib import Path
@@ -92,7 +91,7 @@ def transform(spark, sources: dict[str, list[str]], output: str, manifest: dict,
         canonical.unpersist()
 
 
-def local(source: Path, output: Path, stream: Path | None) -> dict:
+def local(source: Path, output: Path, stream: Path | None, previous: Path | None = None) -> dict:
     from pyspark.sql import SparkSession
 
     source = source.resolve()
@@ -115,7 +114,11 @@ def local(source: Path, output: Path, stream: Path | None) -> dict:
         .getOrCreate()
     )
     try:
-        return transform(spark, sources, str(output), manifest, sql)
+        report = transform(spark, sources, str(output), manifest, sql)
+        if previous is not None:
+            assert_replay(spark, str(previous.resolve()), str(output))
+            report["compared_previous_snapshot"] = True
+        return report
     finally:
         spark.stop()
 
@@ -131,11 +134,20 @@ def glue() -> None:
 
     args = getResolvedOptions(
         sys.argv,
-        ["JOB_NAME", "bucket", "run_id", "sql_prefix", "catalog_database", "catalog_table"],
+        [
+            "JOB_NAME",
+            "bucket",
+            "run_id",
+            "execution_id",
+            "sql_prefix",
+            "catalog_database",
+            "catalog_table",
+        ],
     )
     run_id = args["run_id"]
-    if not RUN_ID.fullmatch(run_id):
-        raise ValueError("invalid run ID")
+    execution = args["execution_id"]
+    if not RUN_ID.fullmatch(run_id) or not re.fullmatch(r"[0-9a-f]{32}", execution):
+        raise ValueError("invalid run or execution ID")
     bucket = args["bucket"]
     s3 = boto3.client("s3")
 
@@ -148,24 +160,35 @@ def glue() -> None:
     sources = {
         channel: [f"s3://{bucket}/raw/{channel}/run={run_id}/"] for channel in ("batch", "stream")
     }
-    execution = uuid.uuid4().hex
     output = f"s3://{bucket}/curated/runs/{run_id}/{execution}/"
     context = GlueContext(SparkContext.getOrCreate())
     job = Job(context)
     job.init(args["JOB_NAME"], args)
     report = transform(context.spark_session, sources, output, manifest, sql)
     report["curated_location"] = output
+    catalog = boto3.client("glue")
+    table = catalog.get_table(DatabaseName=args["catalog_database"], Name=args["catalog_table"])[
+        "Table"
+    ]
+    if table["Parameters"].get("warehouse_run") == run_id:
+        assert_replay(context.spark_session, table["StorageDescriptor"]["Location"], output)
+        report["compared_previous_snapshot"] = True
     s3.put_object(
         Bucket=bucket,
         Key=f"reports/{run_id}/{execution}.json",
         Body=json.dumps(report).encode(),
         ContentType="application/json",
     )
-    publish_catalog(
-        boto3.client("glue"), args["catalog_database"], args["catalog_table"], run_id, output
-    )
+    publish_catalog(catalog, args["catalog_database"], args["catalog_table"], run_id, output)
     print(json.dumps(report))
     job.commit()
+
+
+def assert_replay(spark, previous: str, current: str) -> None:
+    prior = spark.read.parquet(previous)
+    latest = spark.read.parquet(current).select(*prior.columns)
+    if prior.exceptAll(latest).limit(1).count() or latest.exceptAll(prior).limit(1).count():
+        raise ValueError("replayed input produced a different curated snapshot")
 
 
 def publish_catalog(client, database: str, name: str, run_id: str, location: str) -> None:
